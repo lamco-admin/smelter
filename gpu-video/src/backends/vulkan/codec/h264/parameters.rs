@@ -250,6 +250,17 @@ impl From<&'_ SeqParameterSet> for VkH264SequenceParameterSet {
     }
 }
 
+/// Level 4.1 where its largest frame (Table A-1) holds the picture. Above that, 5.1 up to the 16384
+/// macroblocks it takes at 60 frames a second, and 5.2 for the rest. Levels 4.2 and 5.0 would hold a
+/// few sizes just above 1080p and are skipped, to keep this to three steps.
+fn level_for(width_in_mbs: u32, height_in_mbs: u32) -> vk::native::StdVideoH264LevelIdc {
+    match width_in_mbs * height_in_mbs {
+        ..=8192 => vk::native::StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1,
+        8193..=16384 => vk::native::StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_5_1,
+        _ => vk::native::StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_5_2,
+    }
+}
+
 impl VkH264SequenceParameterSet {
     #[allow(non_snake_case)]
     pub(crate) fn new_encode(
@@ -335,7 +346,10 @@ impl VkH264SequenceParameterSet {
                 ),
             },
             profile_idc: parameters.profile.to_profile_idc(),
-            level_idc: vk::native::StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1,
+            level_idc: level_for(
+                pic_width_in_mbs_minus1 + 1,
+                pic_height_in_map_units_minus1 + 1,
+            ),
             chroma_format_idc:
                 vk::native::StdVideoH264ChromaFormatIdc_STD_VIDEO_H264_CHROMA_FORMAT_IDC_420,
             seq_parameter_set_id: 0,
