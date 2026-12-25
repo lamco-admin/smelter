@@ -30,7 +30,7 @@ use crate::{
     },
     device::{ColorRange, ColorSpace, Rational},
     encoders::{VideoEncoderError, VideoEncoderParametersInfoH264, VideoEncoderParametersInfoH265},
-    parameters::RateControl,
+    parameters::{QpRange, RateControl},
 };
 
 pub(crate) mod async_encoder;
@@ -121,6 +121,7 @@ struct VideoSessionResources<'a> {
     dpb: DecodedPicturesBuffer<'a>,
     quality_level: u32,
     rate_control: RateControl,
+    qp: Option<QpRange>,
     framerate: Rational,
     initialized: bool,
 }
@@ -194,6 +195,7 @@ impl VideoSessionResources<'_> {
             max_dpb_slots,
             quality_level: parameters.quality_level,
             rate_control: RateControl::EncoderDefault,
+            qp: None,
             framerate: parameters.framerate,
             initialized: false,
         })
@@ -375,6 +377,9 @@ pub(crate) struct VulkanEncoder<'a, C: EncodeCodec> {
     counters: C::EncodingCounters,
     active_reference_slots: VecDeque<(usize, C::ReferenceInfo)>,
     rate_control: RateControl,
+    qp: Option<QpRange>,
+    /// The session doesn't have `rate_control` and `qp` yet.
+    rate_control_changed: bool,
     inline_stream_params: bool,
     encoding_device: Arc<EncodingDevice>,
 }
@@ -497,6 +502,8 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             idr_period: parameters.idr_period.get(),
             output_buffer_pool,
             rate_control: parameters.rate_control,
+            qp: None,
+            rate_control_changed: false,
             inline_stream_params: parameters.inline_stream_params,
         })
     }
@@ -566,8 +573,9 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         self.begin_video_coding(cmd_buffer.buffer());
 
         let needs_reset = !self.session_resources.initialized;
-        if needs_reset {
-            self.issue_coding_control_reset_for(cmd_buffer.buffer(), self.rate_control);
+        let sets_rate_control = needs_reset || self.rate_control_changed;
+        if sets_rate_control {
+            self.issue_coding_control(cmd_buffer.buffer(), needs_reset);
         }
 
         // bugs in nvidia driver I encountered on this journey:
@@ -724,6 +732,11 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         if needs_reset {
             self.session_resources.initialized = true;
         }
+        if sets_rate_control {
+            self.session_resources.rate_control = self.rate_control;
+            self.session_resources.qp = self.qp;
+            self.rate_control_changed = false;
+        }
 
         C::advance_counters(&mut self.counters, is_idr);
         drop(std_reference_info);
@@ -760,8 +773,10 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
     }
 
     fn begin_video_coding(&self, buffer: vk::CommandBuffer) {
-        let mut codec_layers =
-            C::codec_rate_control_layer_info(self.session_resources.rate_control);
+        let mut codec_layers = C::codec_rate_control_layer_info(
+            self.session_resources.rate_control,
+            self.session_resources.qp,
+        );
         let layers = self.rate_control_layers_for(
             self.session_resources.rate_control,
             codec_layers.as_mut().map(|o| &mut o[..]),
@@ -814,15 +829,19 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         }
     }
 
-    fn issue_coding_control_reset_for(
-        &mut self,
-        buffer: vk::CommandBuffer,
-        rate_control: RateControl,
-    ) {
+    pub(crate) fn set_rate_control(&mut self, rate_control: RateControl, qp: Option<QpRange>) {
+        self.rate_control = rate_control;
+        self.qp = qp;
+        self.rate_control_changed = true;
+    }
+
+    /// Gives the session its rate control, on its own or with the reset a new session needs.
+    fn issue_coding_control(&self, buffer: vk::CommandBuffer, reset: bool) {
+        let rate_control = self.rate_control;
         let mut quality_level = vk::VideoEncodeQualityLevelInfoKHR::default()
             .quality_level(self.session_resources.quality_level);
 
-        let mut codec_layers = C::codec_rate_control_layer_info(rate_control);
+        let mut codec_layers = C::codec_rate_control_layer_info(rate_control, self.qp);
         let layers =
             self.rate_control_layers_for(rate_control, codec_layers.as_mut().map(|o| &mut o[..]));
         let mut codec_rate_control =
@@ -830,12 +849,15 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         let mut encode_rate_control =
             self.encoder_rate_control_for(rate_control, layers.as_ref().map(|o| &o[..]));
 
-        let flags = vk::VideoCodingControlFlagsKHR::RESET
-            | vk::VideoCodingControlFlagsKHR::ENCODE_QUALITY_LEVEL;
-
-        let mut control_info = vk::VideoCodingControlInfoKHR::default()
-            .flags(flags)
-            .push_next(&mut quality_level);
+        let mut control_info = vk::VideoCodingControlInfoKHR::default();
+        if reset {
+            control_info = control_info
+                .flags(
+                    vk::VideoCodingControlFlagsKHR::RESET
+                        | vk::VideoCodingControlFlagsKHR::ENCODE_QUALITY_LEVEL,
+                )
+                .push_next(&mut quality_level);
+        }
 
         if let (Some(encode_rate_control), Some(codec_rate_control)) =
             (encode_rate_control.as_mut(), codec_rate_control.as_mut())
@@ -853,8 +875,6 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
                 .video_queue_ext
                 .cmd_control_video_coding_khr(buffer, &control_info);
         }
-
-        self.session_resources.rate_control = rate_control;
     }
 
     pub fn stream_parameters(

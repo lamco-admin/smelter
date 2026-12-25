@@ -19,7 +19,7 @@ use crate::{
         },
         wrappers::ProfileInfo,
     },
-    parameters::RateControl,
+    parameters::{QpRange, RateControl},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -316,11 +316,22 @@ impl EncodeCodec for H265Codec {
     type CodecRateControlInfo<'a> = vk::VideoEncodeH265RateControlInfoKHR<'a>;
     fn codec_rate_control_layer_info<'a>(
         rate_control: RateControl,
+        qp: Option<QpRange>,
     ) -> Option<Vec<Self::CodecRateControlLayerInfo<'a>>> {
-        let layer_info = vk::VideoEncodeH265RateControlLayerInfoKHR::default()
-            .use_max_qp(false)
-            .use_min_qp(false)
-            .use_max_frame_size(false);
+        let codec_qp = |qp| vk::VideoEncodeH265QpKHR {
+            qp_i: qp,
+            qp_p: qp,
+            qp_b: qp,
+        };
+        let mut layer_info =
+            vk::VideoEncodeH265RateControlLayerInfoKHR::default().use_max_frame_size(false);
+        if let Some(QpRange { min, max }) = qp {
+            layer_info = layer_info
+                .use_min_qp(true)
+                .min_qp(codec_qp(min))
+                .use_max_qp(true)
+                .max_qp(codec_qp(max));
+        }
 
         match rate_control {
             RateControl::EncoderDefault => return None,

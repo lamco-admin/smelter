@@ -14,6 +14,7 @@ use crate::{
     encoders::{
         EncodeTexture, VideoEncoderError, WgpuTextureEncoderError, WgpuVideoEncoderBackend,
     },
+    parameters::{QpRange, RateControl},
 };
 
 impl<'a, C: EncodeCodec> AsyncVulkanEncoder<'a, C> {
@@ -76,6 +77,11 @@ impl<'a, C: EncodeCodec> AsyncVulkanEncoder<'a, C> {
 }
 
 impl<'a, C: EncodeCodec + 'a> WgpuVideoEncoderBackend for AsyncVulkanEncoder<'a, C> {
+    fn set_rate_control(&mut self, rate_control: RateControl, qp: Option<QpRange>) -> bool {
+        self.encoder.set_rate_control(rate_control, qp);
+        true
+    }
+
     fn encode_texture(
         &mut self,
         wgpu_device: &wgpu::Device,

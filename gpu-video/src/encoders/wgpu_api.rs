@@ -1,6 +1,7 @@
 use crate::{
     InputFrame, VideoEncoderError, VideoTexture,
     encoders::{VideoEncoderParametersInfoH264, VideoEncoderParametersInfoH265},
+    parameters::{QpRange, RateControl},
 };
 
 /// Input texture for a wgpu textures encoder.
@@ -46,6 +47,11 @@ pub(crate) trait WgpuVideoEncoderBackend: Send {
         &mut self,
         wgpu_device: &wgpu::Device,
     ) -> Result<EncodeTexture, VideoEncoderError>;
+
+    /// Returns `false` from a backend that can't change a running session.
+    fn set_rate_control(&mut self, _rate_control: RateControl, _qp: Option<QpRange>) -> bool {
+        false
+    }
 }
 
 pub(crate) trait WgpuVideoEncoderBackendH264:
@@ -92,6 +98,17 @@ impl WgpuTexturesEncoderH264 {
     ) -> Result<(), VideoEncoderError> {
         self.backend
             .encode_texture(&self.wgpu_device, &self.wgpu_queue, frame, force_keyframe)
+    }
+
+    /// Changes rate control for the frames encoded from now on, within the running session: no
+    /// keyframe and no reset. `qp` bounds what it may choose, and a range of one value makes it code
+    /// at that QP.
+    ///
+    /// The mode must be one the device supports for the profile
+    /// ([`RateControlCapabilities`](crate::capabilities::RateControlCapabilities)). Returns `false`
+    /// when the platform can't do it (macOS), and nothing has changed then.
+    pub fn set_rate_control(&mut self, rate_control: RateControl, qp: Option<QpRange>) -> bool {
+        self.backend.set_rate_control(rate_control, qp)
     }
 
     /// Flush all chunks from the encoder.

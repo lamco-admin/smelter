@@ -10,7 +10,7 @@ use crate::{
     },
     backends::vulkan::vulkan_encoder::FullEncoderParameters,
     backends::vulkan::wrappers::ProfileInfo,
-    parameters::RateControl,
+    parameters::{QpRange, RateControl},
 };
 
 pub(crate) mod h264;
@@ -91,6 +91,7 @@ pub(crate) trait EncodeCodec: Codec {
         + vk::ExtendsVideoCodingControlInfoKHR;
     fn codec_rate_control_layer_info<'a>(
         rate_control: RateControl,
+        qp: Option<QpRange>,
     ) -> Option<Vec<Self::CodecRateControlLayerInfo<'a>>>;
     fn codec_rate_control_info<'a>(
         layers: Option<&'a [vk::VideoEncodeRateControlLayerInfoKHR<'a>]>,
