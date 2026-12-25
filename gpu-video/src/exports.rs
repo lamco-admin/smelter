@@ -52,6 +52,13 @@ pub mod parameters {
         Disabled,
     }
 
+    /// The lowest and highest quantization parameter rate control may choose, for every picture type.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct QpRange {
+        pub min: i32,
+        pub max: i32,
+    }
+
     /// A hint indicating what kind of content the decoder is going to be used for.
     #[derive(Debug, Clone, Copy, Default)]
     pub enum DecoderUsage {
