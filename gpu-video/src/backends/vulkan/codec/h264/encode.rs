@@ -232,7 +232,9 @@ impl EncodeCodec for H264Codec {
 
     type EncodingCounters = H264EncodingCounters;
     fn advance_counters(counters: &mut Self::EncodingCounters, is_idr: bool) {
-        counters.frame_num = counters.frame_num.wrapping_add(1);
+        // As wide as the sequence parameter set can make it: An IDR period of 65536 or more writes it in
+        // 16 bits, and a shorter one never gets there.
+        counters.frame_num = (counters.frame_num + 1) & 0xffff;
         counters.pic_order_cnt = counters.pic_order_cnt.wrapping_add(2);
         if is_idr {
             counters.idr_pic_id = counters.idr_pic_id.wrapping_add(1);
